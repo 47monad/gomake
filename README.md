@@ -48,6 +48,22 @@ prerequisites such as `go generate` run once. Parallelism is on when
 tune the number of jobs with `PARALLEL_JOBS`, or pass `make -jN` to choose your
 own job count (it is honored as-is).
 
+Go services are built and run as packages by default, so sibling `.go` files in
+`cmd/<svc>/` are included. For a legacy service that intentionally compiles only
+`main.go` (excluding sibling files), opt in for the default build and development
+operands with:
+
+```sh
+make build-<svc> GOMAKE_MAIN_GO_ONLY=1
+make dev-<svc> GOMAKE_MAIN_GO_ONLY=1
+```
+
+The setting changes only the default `go build` / `go run` operand to
+`./cmd/<svc>/main.go` (or `./cmd/main.go` for the flat service). Package mode
+remains the default. Service discovery, compiler flags, and custom
+`cmd/<svc>/Makefile` build delegation are unchanged; delegated build targets
+continue to take precedence over the default Go build.
+
 ### Testing & Coverage
 
 ```sh
