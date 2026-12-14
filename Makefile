@@ -59,6 +59,7 @@ MAINTAINER = 47monad
 # as a fallback when no service directories exist.
 SERVICE_DIRS := $(notdir $(foreach d,$(wildcard cmd/*),$(if $(wildcard $(d)/.),$(d))))
 FLAT_SERVICE ?= $(if $(strip $(SERVICE_DIRS)),,$(if $(wildcard cmd/main.go),main))
+GOMAKE_MAIN_GO_ONLY ?= 0
 SERVICES ?= $(SERVICE_DIRS) $(FLAT_SERVICE)
 SERVICE_PATH = $(if $(filter $(FLAT_SERVICE),$*),cmd,cmd/$*)
 SERVICE_TARGETS = $(addprefix build-,$(SERVICES))
@@ -319,7 +320,7 @@ build-%: ## Build a single service (% = service name)
 			-gcflags '$(GCFLAGS)' \
 			-asmflags '$(ASMFLAGS)' \
 			-o $(BIN_DIR)/$* \
-			./$(SERVICE_PATH)/main.go; \
+			$(if $(filter 1,$(GOMAKE_MAIN_GO_ONLY)),./$(SERVICE_PATH)/main.go,./$(SERVICE_PATH)); \
 	fi
 	@$(SUCCESS) "$* service was built successfully."
 
@@ -460,7 +461,7 @@ dev-%: ## Start development environment (% = service name)
 	+@$(MAKE) bake-$*
 	+@$(MAKE) generate
 	@$(ROCKET) "Running $*..."
-	$(GO) run ./$(SERVICE_PATH)/main.go
+	$(GO) run $(if $(filter 1,$(GOMAKE_MAIN_GO_ONLY)),./$(SERVICE_PATH)/main.go,./$(SERVICE_PATH))
 
 .PHONY: run-%
 run-%: ## Run the application (% = service name)

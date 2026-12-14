@@ -225,6 +225,10 @@ TESTS=(
   build_flat_real
   build_multi_real
   build_multi_serial
+  build_flat_sibling_package
+  build_service_sibling_package
+  main_go_only_flat
+  main_go_only_service
   custom_service_makefile
   no_services_error
   unknown_service_run_fast
@@ -395,11 +399,94 @@ t_build_multi_serial() {
   return 0
 }
 
+write_sibling_package_fixture() { # <service-dir> <marker>
+  local dir=$1 marker=$2
+  mkdir -p "$dir"
+  cat > "$dir/main.go" <<GO
+package main
+
+func main() { println(helper()) }
+GO
+  cat > "$dir/helper.go" <<GO
+package main
+
+func helper() string { return "$marker" }
+GO
+}
+
+check_sibling_package_service() { # <fixture-dir> <service-name> <service-dir> <marker>
+  local d=$1 service=$2 service_dir=$3 marker=$4
+  make_module "$d"
+  write_sibling_package_fixture "$d/$service_dir" "$marker"
+  USE_STUBS=0
+  run_make "$d" "$WORK/build.out" "build-$service"
+  [ "$MAKE_RC" = 0 ] || { log "  build-$service exited $MAKE_RC"; return 1; }
+  local binary="$d/bin/$service" output
+  [ -x "$binary" ] || { log "  $binary was not produced"; return 1; }
+  output=$("$binary" 2>&1) || { log "  built binary failed"; return 1; }
+  [ "$output" = "$marker" ] || { log "  built binary output '$output', expected '$marker'"; return 1; }
+  run_make "$d" "$WORK/dev.out" "dev-$service"
+  [ "$MAKE_RC" = 0 ] || { log "  dev-$service exited $MAKE_RC"; return 1; }
+  has "$WORK/dev.out" "$marker" || { log "  dev-$service did not run sibling helper"; return 1; }
+  return 0
+}
+
+t_build_flat_sibling_package() {
+  check_sibling_package_service "$WORK/flat-sibling" main cmd FLAT_SIBLING_OUTPUT
+}
+
+t_build_service_sibling_package() {
+  check_sibling_package_service "$WORK/service-sibling" foo cmd/foo SERVICE_SIBLING_OUTPUT
+}
+
+write_conflicting_mains_fixture() { # <service-dir> <selected-marker>
+  local dir=$1 marker=$2
+  mkdir -p "$dir"
+  cat > "$dir/main.go" <<GO
+package main
+
+func main() { println("$marker") }
+GO
+  cat > "$dir/alternate.go" <<'GO'
+package main
+
+func main() { println("ALTERNATE_SIBLING_OUTPUT") }
+GO
+}
+
+check_main_go_only_service() { # <fixture-dir> <service-name> <service-dir> <marker>
+  local d=$1 service=$2 service_dir=$3 marker=$4
+  make_module "$d"
+  write_conflicting_mains_fixture "$d/$service_dir" "$marker"
+  USE_STUBS=0
+  run_make "$d" "$WORK/default.out" "build-$service"
+  [ "$MAKE_RC" != 0 ] || { log "  package build unexpectedly accepted conflicting mains"; return 1; }
+  run_make "$d" "$WORK/build.out" "build-$service" GOMAKE_MAIN_GO_ONLY=1
+  [ "$MAKE_RC" = 0 ] || { log "  file-only build exited $MAKE_RC"; return 1; }
+  local binary="$d/bin/$service" output
+  [ -x "$binary" ] || { log "  $binary was not produced"; return 1; }
+  output=$("$binary" 2>&1) || { log "  built binary failed"; return 1; }
+  [ "$output" = "$marker" ] || { log "  built binary output '$output', expected '$marker'"; return 1; }
+  run_make "$d" "$WORK/dev.out" "dev-$service" GOMAKE_MAIN_GO_ONLY=1
+  [ "$MAKE_RC" = 0 ] || { log "  file-only dev exited $MAKE_RC"; return 1; }
+  has "$WORK/dev.out" "$marker" || { log "  file-only dev did not run selected main"; return 1; }
+  has "$WORK/dev.out" "ALTERNATE_SIBLING_OUTPUT" && { log "  file-only dev ran alternate sibling"; return 1; }
+  return 0
+}
+
+t_main_go_only_flat() {
+  check_main_go_only_service "$WORK/flat-main-only" main cmd FLAT_MAIN_ONLY_OUTPUT
+}
+
+t_main_go_only_service() {
+  check_main_go_only_service "$WORK/service-main-only" foo cmd/foo SERVICE_MAIN_ONLY_OUTPUT
+}
+
 t_custom_service_makefile() {
   local d="$WORK/custom"
   make_module "$d"
   mkdir -p "$d/cmd/foo"
-  write_main "$d/cmd/foo/main.go"
+  write_conflicting_mains_fixture "$d/cmd/foo" CUSTOM_DELEGATION
   cat > "$d/cmd/foo/Makefile" <<'MK'
 build:
 	@echo "delegated-build" > "$(CURDIR)/../../bin/delegated"
@@ -408,6 +495,10 @@ MK
   run_make "$d" "$WORK/out" build-foo
   [ "$MAKE_RC" = 0 ] || { log "  build-foo exited $MAKE_RC"; return 1; }
   [ -f "$d/bin/delegated" ] || { log "  custom service Makefile was not delegated to"; return 1; }
+  rm -f "$d/bin/delegated"
+  run_make "$d" "$WORK/out" build-foo GOMAKE_MAIN_GO_ONLY=1
+  [ "$MAKE_RC" = 0 ] || { log "  build-foo with file-only switch exited $MAKE_RC"; return 1; }
+  [ -f "$d/bin/delegated" ] || { log "  custom service Makefile was not delegated to with file-only switch"; return 1; }
   return 0
 }
 
